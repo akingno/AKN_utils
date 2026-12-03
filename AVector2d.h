@@ -7,8 +7,27 @@
 
 #include <cmath>
 #include <iostream>
+#include <string>
 namespace akn{
 
+/*
+ * akn::Vector2d - 二维浮点向量。
+ *
+ * ---- 线程安全 ----
+ * 这是一个纯值类型(value type)，没有任何共享状态、没有内部缓存。
+ * 规则和内置类型 `float` 完全一样:
+ *   * 多个线程同时**读**同一个 Vector2d: 安全。
+ *   * 一个线程写、另一个线程读同一个 Vector2d: 数据竞争，未定义行为。
+ *     注意 x 和 y 是两个独立的 float，哪怕用 operator= 整体赋值，
+ *     也**不是**原子的 —— 读者可能看到"新的 x + 旧的 y"这种撕裂状态。
+ *     需要共享可变的向量时，请用锁（见 SpinLock.h）或
+ *     std::atomic<Vector2d>（本类型是 trivially copyable 且只有 8 字节，
+ *     在 x86-64 上 atomic<Vector2d> 是 lock-free 的）保护它。
+ *   * 所有成员函数都是可重入(reentrant)的，没有 static 局部变量。
+ *   * print()/println() 写 std::cout: std::cout 本身是线程安全的（不会
+ *     损坏流状态），但多个线程的输出会**交错**。要整行原子输出，
+ *     请先用 to_Str() 拼好字符串再一次性输出。
+ */
 class Vector2d{
 
  public:
@@ -113,9 +132,26 @@ private:
   static constexpr float kEpsilon = 1e-6f;
 };
 
-static inline const Vector2d Zero  {0.0f, 0.0f};
-static inline const Vector2d UnitX {1.0f, 0.0f};
-static inline const Vector2d UnitY {0.0f, 1.0f};
+/*
+ * 常量。
+ *
+ * 必须是 `inline constexpr` 而不是原来的 `static inline const`:
+ *   * `static` 在命名空间作用域给的是**内部链接**，于是每个 .cpp 都会拿到
+ *     一份自己的 Zero/UnitX/UnitY。地址互不相等（`&akn::Zero` 在不同 TU
+ *     里是不同的值），而且违反 ODR 直觉；`inline` 在这里是被 `static`
+ *     抵消掉的，等于没写。
+ *   * `const` 而非 `constexpr` 时，编译器**允许**（虽然这里实际不会）走
+ *     动态初始化。一旦走动态初始化，就会引入静态初始化顺序问题 ——
+ *     在多线程程序里，如果有别的全局对象的构造函数在另一个线程里读它，
+ *     可能读到尚未构造完成的值。
+ *   * `inline constexpr` 同时解决两件事: 全程序唯一的一份实体(C++17
+ *     起 constexpr 变量在命名空间作用域隐含 inline 亦可，这里显式写出)，
+ *     且保证常量初始化(constant initialization)——值在编译期就躺在
+ *     .rodata 里，没有任何运行期初始化动作，因此天然多线程安全。
+ */
+inline constexpr Vector2d Zero  {0.0f, 0.0f};
+inline constexpr Vector2d UnitX {1.0f, 0.0f};
+inline constexpr Vector2d UnitY {0.0f, 1.0f};
 
 //todo: 改为使用format, 注意std::format是20的
 [[nodiscard]] inline std::string to_Str(const Vector2d& vec) {
